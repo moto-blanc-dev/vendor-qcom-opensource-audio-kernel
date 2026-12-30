@@ -121,6 +121,7 @@ struct msm_asoc_mach_data {
 	struct device_node *dmic23_gpio_p; /* used by pinctrl API */
 	struct device_node *dmic45_gpio_p; /* used by pinctrl API */
 	struct device_node *dmic67_gpio_p; /* used by pinctrl API */
+	struct device_node *dmic_micbias_gpio_p; /* used by pinctrl API */
 	struct pinctrl *usbc_en2_gpio_p; /* used by pinctrl API */
 	struct regulator *slave_vdd;
 	bool is_afe_config_done;
@@ -137,6 +138,7 @@ struct msm_asoc_mach_data {
 	int wcd_used;
 };
 
+static int dmic_micbias_cnt;
 static bool is_initial_boot;
 static bool codec_reg_done;
 static struct snd_soc_card snd_soc_card_canoe_msm;
@@ -455,9 +457,24 @@ static int msm_dmic_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		if (pdata->dmic_micbias_gpio_p) {
+			dmic_micbias_cnt++;
+			dev_dbg(component->dev, "%s: dmic_micbias_cnt %d\n", __func__, dmic_micbias_cnt);
+			if (dmic_micbias_cnt == 1) {
+				dev_info(component->dev, "%s: enable micbias\n", __func__);
+				ret = msm_cdc_pinctrl_select_active_state(
+							pdata->dmic_micbias_gpio_p);
+				if (ret < 0) {
+					pr_err_ratelimited("%s: micbias gpio set cannot be activated %s",
+						__func__, "pdata->dmic_micbias_gpio_p");
+					return ret;
+				}
+			}
+		}
 		(*dmic_gpio_cnt)++;
 		if (*dmic_gpio_cnt == 1) {
-			dmic_enable_regulator(pdata);
+			if (pdata->slave_vdd)
+				dmic_enable_regulator(pdata);
 			ret = msm_cdc_pinctrl_select_active_state(
 						dmic_gpio);
 			if (ret < 0) {
@@ -469,9 +486,24 @@ static int msm_dmic_event(struct snd_soc_dapm_widget *w,
 
 		break;
 	case SND_SOC_DAPM_POST_PMD:
+		if (pdata->dmic_micbias_gpio_p) {
+			dmic_micbias_cnt--;
+			dev_dbg(component->dev, "%s: dmic_micbias_cnt %d\n", __func__, dmic_micbias_cnt);
+			if (dmic_micbias_cnt == 0) {
+				dev_info(component->dev, "%s: disable micbias\n", __func__);
+				ret = msm_cdc_pinctrl_select_sleep_state(
+							pdata->dmic_micbias_gpio_p);
+				if (ret < 0) {
+					pr_err_ratelimited("%s: micbias gpio set cannot be de-activated %s",
+						__func__, "pdata->dmic_micbias_gpio_p");
+					return ret;
+				}
+			}
+		}
 		(*dmic_gpio_cnt)--;
 		if (*dmic_gpio_cnt == 0) {
-			dmic_disable_regulator(pdata);
+			if (pdata->slave_vdd)
+				dmic_disable_regulator(pdata);
 			ret = msm_cdc_pinctrl_select_sleep_state(
 					dmic_gpio);
 			if (ret < 0) {
@@ -1328,6 +1360,27 @@ static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 		.ignore_suspend = 1,
 		SND_SOC_DAILINK_REG(quin_mi2s_tx),
 	},
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+	{
+		.id = MSM_AUDIO_BE_SEN_MI2S_RX,
+		.playback_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_rx_tfa98xx),
+	},
+	{
+		.id = MSM_AUDIO_BE_SEN_MI2S_TX,
+		.capture_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_tx_tfa98xx),
+	},
+#else
 	{
 		.id = MSM_AUDIO_BE_SEN_MI2S_RX,
 		.playback_only = 1,
@@ -1347,6 +1400,7 @@ static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 		.ignore_suspend = 1,
 		SND_SOC_DAILINK_REG(sen_mi2s_tx),
 	},
+#endif
 	{
 		.id = MSM_AUDIO_BE_SEP_MI2S_RX,
 		.playback_only = 1,
@@ -1657,6 +1711,10 @@ static struct snd_soc_dai_link wsa885x_tdm_tert_dai_links[] = {
 	},
 };
 
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+extern int tfa98xx_get_probe_status(void);
+#endif
+
 static struct snd_soc_dai_link msm_canoe_dai_links[
 			ARRAY_SIZE(msm_wsa_cdc_dma_be_dai_links) +
 			ARRAY_SIZE(msm_wsa8855_cdc_dma_be_dai_links) +
@@ -1693,7 +1751,7 @@ static int msm_populate_dai_link_component_of_node(
 	struct device_node *np = NULL;
 	int codecs_enabled = 0;
 	struct snd_soc_dai_link_component *codecs_comp = NULL;
-	struct msm_asoc_mach_data *pdata = snd_soc_card_get_drvdata(card);
+	struct msm_asoc_mach_data *pdata __maybe_unused = snd_soc_card_get_drvdata(card);
 
 	if (!cdev) {
 		dev_err_ratelimited(cdev, "%s: Sound card device memory NULL\n", __func__);
@@ -2019,6 +2077,19 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 		       sizeof(msm_common_be_dai_links));
 		total_links += ARRAY_SIZE(msm_common_be_dai_links);
 
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+		rc = of_property_read_u32(dev->of_node,
+			"custom-tfa98xx-probe-status", &val);
+		dev_info(dev, "%s:read custom-tfa98xx-probe-status:rc=%d,val=%d",
+			__func__, rc, val);
+		if (!rc && (val == 1)) {
+			if (tfa98xx_get_probe_status() != 0) {
+				dev_err(dev, "skip mi2s register as tfa98xx probe fail\n");
+				goto skip_i2s;
+			}
+		}
+#endif
+
 		rc = of_property_read_u32(dev->of_node,
 				"qcom,mi2s-audio-intf", &val);
 		if (!rc && val) {
@@ -2034,6 +2105,10 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 				total_links += ARRAY_SIZE(msm_mi2s_dai_links);
 			}
 		}
+
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+skip_i2s:
+#endif
 
 		rc = of_property_read_u32(dev->of_node,
 				"qcom,tdm-audio-intf", &val);
@@ -2968,6 +3043,9 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	pdata->dmic67_gpio_p = of_parse_phandle(pdev->dev.of_node,
 					      "qcom,cdc-dmic67-gpios",
 					       0);
+	pdata->dmic_micbias_gpio_p = of_parse_phandle(pdev->dev.of_node,
+						  "qcom,dmic-micbias-en-gpio",
+						   0);
 	if (pdata->dmic01_gpio_p)
 		msm_cdc_pinctrl_set_wakeup_capable(pdata->dmic01_gpio_p, false);
 	if (pdata->dmic23_gpio_p)
@@ -2976,14 +3054,20 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 		msm_cdc_pinctrl_set_wakeup_capable(pdata->dmic45_gpio_p, false);
 	if (pdata->dmic67_gpio_p)
 		msm_cdc_pinctrl_set_wakeup_capable(pdata->dmic67_gpio_p, false);
+	if (pdata->dmic_micbias_gpio_p) {
+		pr_info("%s: micbias gpio set\n", __func__);
+		msm_cdc_pinctrl_set_wakeup_capable(pdata->dmic_micbias_gpio_p, false);
+	}
 
-	pdata->slave_vdd = devm_regulator_get(&pdev->dev, "dmic-vdd");
-	dev_info(&pdev->dev, "%s: dmic-vdd-supply supported\n", __func__);
+	pdata->slave_vdd = devm_regulator_get_optional(&pdev->dev, "dmic-vdd");
 	if (IS_ERR(pdata->slave_vdd)) {
 		ret = PTR_ERR(pdata->slave_vdd);
-		if (ret != -EPROBE_DEFER)
+		if (ret != -ENODEV && ret != -EPROBE_DEFER)
 			dev_err(&pdev->dev, "%s: get dmic-vdd-supply failed, ret=%d\n",
 					__func__, ret);
+		pdata->slave_vdd = NULL;
+	} else {
+		dev_info(&pdev->dev, "%s: dmic-vdd-supply supported\n", __func__);
 	}
 	msm_common_snd_init(pdev, card);
 

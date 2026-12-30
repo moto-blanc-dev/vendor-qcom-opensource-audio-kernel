@@ -240,11 +240,14 @@ audio_modules.register(
             ":%b_wcd9378_dlkm",
             ":%b_wcd938x_dlkm",
             ":%b_wcd937x_dlkm",
-            ":%b_aw882xx_dlkm",
+            ":%b_tfa98xx_dlkm",
 	],
     conditional_deps = {
         "CONFIG_SND_SOC_ROULEUR": [
             ":%b_rouleur_dlkm",
+        ],
+        "CONFIG_SND_SOC_AW882XX_MI2S": [
+            ":%b_aw882xx_dlkm",
         ],
     },
 )
@@ -689,5 +692,21 @@ audio_modules.register(
         "src/aw882xx_device.c",
         "src/aw882xx_monitor.c",
         "src/aw882xx_bin_parse.c",
+    ],
+)
+
+# >>>> TFA98XX MODULES <<<<
+audio_modules.register(
+    name = "tfa98xx_dlkm",
+    path = ASOC_CODECS_PATH + "/tfa98xx",
+    config_option = "CONFIG_SND_SOC_TFA98XX",
+    srcs = [
+        "src/tfa98xx.c",
+        "src/tfa_container.c",
+        "src/tfa_dsp.c",
+        "src/tfa_init.c",
+    ],
+    copts = [
+        "-Wno-missing-prototypes",
     ],
 )

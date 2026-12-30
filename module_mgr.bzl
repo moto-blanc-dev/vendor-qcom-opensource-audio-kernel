@@ -115,6 +115,7 @@ def _define_target_modules(target, variant, registry, modules, product = None, c
             srcs = srcs,
             out = "{}.ko".format(module.name),
             deps = deps,
+            copts = module.copts,
             local_defines = options.keys(),
         )
 
@@ -141,7 +142,7 @@ def _define_target_modules(target, variant, registry, modules, product = None, c
 def create_module_registry(hdrs = []):
     module_map = {}
 
-    def register(name, path = None, config_option = None, srcs = [], conditional_srcs = {}, deps = [], conditional_deps = {}):
+    def register(name, path = None, config_option = None, srcs = [], conditional_srcs = {}, deps = [], conditional_deps = {}, copts = []):
         module_map[name] = struct(
             name = name,
             path = path,
@@ -150,6 +151,7 @@ def create_module_registry(hdrs = []):
             config_option = config_option,
             deps = deps,
             conditional_deps = _create_module_conditional_dep_map(conditional_deps),
+            copts = copts,
         )
 
     return struct(
